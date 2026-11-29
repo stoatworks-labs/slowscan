@@ -238,11 +238,15 @@ const kAspectFill = 1;
 /** std::lround: half away from zero. */
 const lround = (x) => (x < 0 ? -Math.round(-x) : Math.round(x));
 
-/// A frame shorter than this is a duplicate call; one longer is a stall, a
+/// A frame shorter than this is a burst of calls or a stopped clock (the same
+/// instant drawn again is neither: see isRepeatDraw); one longer is a stall, a
 /// scrub or a dropped frame. Both are clamped rather than believed.
 const kMinFrameSeconds = 1.0 / 240.0;
 const kMaxFrameSeconds = 1.0 / 24.0;
 const kFirstFrameSeconds = 1.0 / 60.0;
+
+/// Closer together than this is the same instant drawn again.
+const kRepeatSeconds = 0.0005;
 
 /// Every mode is shown 4:3, as every decoder shows them.
 const kPictureAspect = f32(4.0 / 3.0);
@@ -356,6 +360,21 @@ function createRenderer(gl, quad) {
     pictureHeight = h;
   }
 
+  /**
+   * Slowscan::isRepeatDraw(), on the page's clock, which is seconds. Less the
+   * plugin's kMaxRepeats: that cap is for a host whose clock never moves, so
+   * its picture still arrives. This page's clock stops only when the visitor
+   * pauses it, and a pause holds the picture exactly however many redraws a
+   * control moved while paused makes.
+   */
+  let lastDrawTime = -1;
+  function isRepeatDraw(time) {
+    const step = time - lastDrawTime;
+    if (lastDrawTime >= 0.0 && step >= 0.0 && step < kRepeatSeconds) return true;
+    lastDrawTime = time;
+    return false;
+  }
+
   /** Slowscan::frameSecondsFor(), on the page's clock. */
   function frameSecondsFor(seconds) {
     let frameSeconds = kFirstFrameSeconds;
@@ -367,65 +386,105 @@ function createRenderer(gl, quad) {
     return frameSeconds;
   }
 
+  /**
+   * Slowscan::advance(): steps 1-3 -- the controls, the readback, the
+   * signal, the upload -- and the stats line. Not run for a repeat.
+   */
+  function advance(p, input, time) {
+    //------------------------------------------------------------------
+    // The controls, the audio, the restart. The transport's Restart winds
+    // the clock back to zero; that is this page's Restart event.
+    //------------------------------------------------------------------
+    const restartPending = lastSeconds >= 0 && time < lastSeconds;
+    const pageSeconds = lastSeconds >= 0 ? time - lastSeconds : 0;
+    const resolved = resolve(p, AUDIO_QRM_DEFAULT, BIN_SPACING_DEFAULT);
+    engine.SetParams(resolved);
+    engine.SetAudioBins(audioBins, audioBins.length);
+    if (restartPending) engine.Restart();
+
+    const txW = engine.Tx().TxWidth();
+    const txH = engine.Tx().TxHeight();
+    readbackBuffer.ensure(txW, txH, gl.RGBA8);
+    if (readback.length !== txW * txH * 4) readback = new Uint8Array(txW * txH * 4);
+    ensurePictureTexture(engine.Rx().Width(), engine.Rx().Height());
+
+    //------------------------------------------------------------------
+    // 1. The clip, down onto the transmitter's grid, and back to the CPU.
+    //    Synchronously: see the note at the top of this file.
+    //------------------------------------------------------------------
+    readbackBuffer.bind();
+    gl.disable(gl.BLEND);
+    readbackShader.use();
+    bindTexture(gl, 0, input.texture);
+    readbackShader.setSampler('InputTexture', 0);
+    readbackShader.set('MaxUV', 1.0, 1.0);
+    readbackShader.set('InputSize', input.width, input.height);
+    readbackShader.set('TargetSize', txW, txH);
+    quad.draw();
+    gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
+    gl.readPixels(0, 0, txW, txH, gl.RGBA, gl.UNSIGNED_BYTE, readback);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    const cpuStart = performance.now();
+    engine.SetSource(readback, txW, txH);
+
+    //------------------------------------------------------------------
+    // 2. The signal. As many samples as this frame is worth.
+    //------------------------------------------------------------------
+    const frameSeconds = frameSecondsFor(time);
+    const samples = engine.SamplesForFrame(frameSeconds);
+    engine.Run(samples);
+
+    //------------------------------------------------------------------
+    // 3. The received picture, up to the GPU.
+    //------------------------------------------------------------------
+    ensurePictureTexture(engine.Rx().Width(), engine.Rx().Height());
+    pictureRgb = engine.Rx().Composite(pictureRgb);
+    const cpuMillis = performance.now() - cpuStart;
+
+    gl.bindTexture(gl.TEXTURE_2D, pictureTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pictureWidth, pictureHeight, gl.RGB, gl.UNSIGNED_BYTE, pictureRgb);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+
+    //------------------------------------------------------------------
+    // The stats line.
+    //------------------------------------------------------------------
+    if (pageSeconds > 0) {
+      tally.samples += samples;
+      tally.seconds += pageSeconds;
+      if (tally.seconds >= 1.0) {
+        telemetry.samplesPerSecond = tally.samples / tally.seconds;
+        tally.samples = 0;
+        tally.seconds = 0;
+      }
+    }
+    const rx = engine.Rx();
+    telemetry.txMode = Mode(engine.Tx().CurrentMode()).name;
+    telemetry.rxMode = Mode(rx.PictureMode()).name;
+    telemetry.inPicture = rx.InPicture();
+    telemetry.line = rx.Line();
+    telemetry.height = rx.Height();
+    telemetry.vis = rx.lastVisCode;
+    telemetry.decoded = rx.visDecoded;
+    telemetry.forced = rx.forcedStarts;
+    telemetry.speedAsked = resolved.speed;
+    telemetry.samplesFrame = samples;
+    telemetry.cpuMillis = telemetry.cpuMillis * 0.9 + cpuMillis * 0.1;
+  }
+
   return {
     render({ input, params, width, height, time }) {
       const p = (id) => params.get(id);
 
       //------------------------------------------------------------------
-      // The controls, the audio, the restart. The transport's Restart winds
-      // the clock back to zero; that is this page's Restart event.
+      // Slowscan::isRepeatDraw(): the same instant drawn again composes the
+      // picture already received and advances nothing. On this page that is
+      // a redraw with the clock stopped -- Pause, or a control moved while
+      // paused -- each of which used to run 1/240 s of signal.
       //------------------------------------------------------------------
-      const restartPending = lastSeconds >= 0 && time < lastSeconds;
-      const pageSeconds = lastSeconds >= 0 ? time - lastSeconds : 0;
-      const resolved = resolve(p, AUDIO_QRM_DEFAULT, BIN_SPACING_DEFAULT);
-      engine.SetParams(resolved);
-      engine.SetAudioBins(audioBins, audioBins.length);
-      if (restartPending) engine.Restart();
-
-      const txW = engine.Tx().TxWidth();
-      const txH = engine.Tx().TxHeight();
-      readbackBuffer.ensure(txW, txH, gl.RGBA8);
-      if (readback.length !== txW * txH * 4) readback = new Uint8Array(txW * txH * 4);
-      ensurePictureTexture(engine.Rx().Width(), engine.Rx().Height());
-
-      //------------------------------------------------------------------
-      // 1. The clip, down onto the transmitter's grid, and back to the CPU.
-      //    Synchronously: see the note at the top of this file.
-      //------------------------------------------------------------------
-      readbackBuffer.bind();
-      gl.disable(gl.BLEND);
-      readbackShader.use();
-      bindTexture(gl, 0, input.texture);
-      readbackShader.setSampler('InputTexture', 0);
-      readbackShader.set('MaxUV', 1.0, 1.0);
-      readbackShader.set('InputSize', input.width, input.height);
-      readbackShader.set('TargetSize', txW, txH);
-      quad.draw();
-      gl.pixelStorei(gl.PACK_ALIGNMENT, 1);
-      gl.readPixels(0, 0, txW, txH, gl.RGBA, gl.UNSIGNED_BYTE, readback);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-
-      const cpuStart = performance.now();
-      engine.SetSource(readback, txW, txH);
-
-      //------------------------------------------------------------------
-      // 2. The signal. As many samples as this frame is worth.
-      //------------------------------------------------------------------
-      const frameSeconds = frameSecondsFor(time);
-      const samples = engine.SamplesForFrame(frameSeconds);
-      engine.Run(samples);
-
-      //------------------------------------------------------------------
-      // 3. The received picture, up to the GPU.
-      //------------------------------------------------------------------
-      ensurePictureTexture(engine.Rx().Width(), engine.Rx().Height());
-      pictureRgb = engine.Rx().Composite(pictureRgb);
-      const cpuMillis = performance.now() - cpuStart;
-
-      gl.bindTexture(gl.TEXTURE_2D, pictureTexture);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, pictureWidth, pictureHeight, gl.RGB, gl.UNSIGNED_BYTE, pictureRgb);
-      gl.bindTexture(gl.TEXTURE_2D, null);
+      const repeat = isRepeatDraw(time) && pictureTexture !== null;
+      if (!repeat) advance(p, input, time);
 
       //------------------------------------------------------------------
       // 4. The output.
@@ -465,31 +524,6 @@ function createRenderer(gl, quad) {
 
       bindTexture(gl, 1, null);
       bindTexture(gl, 0, null);
-
-      //------------------------------------------------------------------
-      // The stats line.
-      //------------------------------------------------------------------
-      if (pageSeconds > 0) {
-        tally.samples += samples;
-        tally.seconds += pageSeconds;
-        if (tally.seconds >= 1.0) {
-          telemetry.samplesPerSecond = tally.samples / tally.seconds;
-          tally.samples = 0;
-          tally.seconds = 0;
-        }
-      }
-      const rx = engine.Rx();
-      telemetry.txMode = Mode(engine.Tx().CurrentMode()).name;
-      telemetry.rxMode = Mode(rx.PictureMode()).name;
-      telemetry.inPicture = rx.InPicture();
-      telemetry.line = rx.Line();
-      telemetry.height = rx.Height();
-      telemetry.vis = rx.lastVisCode;
-      telemetry.decoded = rx.visDecoded;
-      telemetry.forced = rx.forcedStarts;
-      telemetry.speedAsked = resolved.speed;
-      telemetry.samplesFrame = samples;
-      telemetry.cpuMillis = telemetry.cpuMillis * 0.9 + cpuMillis * 0.1;
     },
   };
 }

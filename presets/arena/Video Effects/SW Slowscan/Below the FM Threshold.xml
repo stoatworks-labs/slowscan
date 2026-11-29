@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Below the FM Threshold" uniqueId="SS01" className="SW Slowscan">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <RenderPass name="SW Slowscan" type="DryWetEffect" uniqueTypeId="SS01" uniqueId="3017727787472" baseType="DryWetEffect">
+    <Params name="Params">
+    </Params>
+    <RenderPass name="SW Slowscan" type="FFGLEffect" uniqueTypeId="SS01" uniqueId="5207103253132" baseType="Effect" dwType="Effect">
+      <Params name="Params">
+        <ParamRange name="SNR" T="DOUBLE" default="0.699999988079071" value="0.26">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Fade Depth" T="DOUBLE" default="0.25" value="0.25">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Fade Rate" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Multipath" T="DOUBLE" default="0.25" value="0.25">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Multipath Level" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="QRM Freq" T="DOUBLE" default="0.800000011920929" value="0.800000011920929">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="QRM Level" T="DOUBLE" default="0" value="0">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Rx Bandwidth" T="DOUBLE" default="0.7300000190734863" value="0.7300000190734863">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Sync" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamRange name="Clock Error" T="DOUBLE" default="0.550000011920929" value="0.550000011920929">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Slant Correct" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="SS01"/>
+    </RenderPass>
+  </RenderPass>
+</Preset>

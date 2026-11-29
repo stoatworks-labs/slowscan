@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(Slowscan
-    VERSION 0.1.0
+    VERSION 0.1.1
     LANGUAGES CXX
 )
 
@@ -89,12 +89,21 @@ add_library(slowscan_core OBJECT
     source/sstv/Engine.cpp
     source/Slowscan.h
     source/Slowscan.cpp
+    source/ArenaPresets.h
+    source/ArenaPresets.cpp
 )
 
 target_include_directories(slowscan_core PUBLIC source)
 target_link_libraries(slowscan_core PUBLIC ffgl::sdk)
 target_compile_definitions(slowscan_core PUBLIC SLOWSCAN_VERSION="${PROJECT_VERSION}")
 set_target_properties(slowscan_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Arena-native presets (presets/arena/**.xml, built by arena_presets.py),
+# written into Resolume's preset folder on first load under a ledger keyed by
+# SS01. See source/ArenaPresets.h.
+# Anywhere but Resolume it writes nothing.
+include(cmake/ArenaPresets.cmake)
+arena_presets_embed(slowscan_core "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" SS01)
 
 # On Windows/Linux the SDK headers pull in <GL/glew.h>. The SDK links GLEW
 # privately, so consumers need it too. macOS uses the system OpenGL framework
@@ -163,6 +172,9 @@ if(SLOWSCAN_BUILD_TOOLS AND APPLE)
     add_test(NAME sync        COMMAND sstest --sync)
     add_test(NAME clock       COMMAND sstest --clock)
     add_test(NAME names       COMMAND sstest --names)
+    add_test(NAME construct   COMMAND sstest --construct)
+    add_test(NAME repeats     COMMAND sstest --repeats)
+    add_test(NAME glstate     COMMAND sstest --glstate)
     add_test(NAME negative    COMMAND sstest --negative)
     add_test(NAME render      COMMAND sstest --render)
     add_test(NAME raster      COMMAND sstest --raster)

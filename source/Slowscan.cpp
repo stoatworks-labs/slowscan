@@ -1,11 +1,14 @@
 #include "Slowscan.h"
 
+#include "ArenaPresets.h"
+
 //The SDK's umbrella FFGLSDK.h pulls in every other scoped binding but leaves
 //this one out (SDK b1afaf9), so it has to be reached for by hand.
 #include <ffglex/FFGLScopedFBOBinding.h>
 
 #include "Controls.h"
 #include "Diag.h"
+#include "GLState.h"
 #include "Shaders.h"
 
 #include <algorithm>
@@ -47,10 +50,11 @@ std::string glStringOrUnknown( GLenum name )
 /// Frames that must agree before the host's clock unit is settled.
 constexpr int kClockVotes = 4;
 
-/// A frame shorter than this is a duplicate call or a clock that has not
-/// moved; one longer is a stall, a scrub or a dropped frame. Both are clamped
-/// rather than believed: an unclamped delta after a window drag would ask the
-/// engine for seconds of signal in one block.
+/// A frame shorter than this is a burst of calls or a clock that has stopped
+/// (the same instant drawn again is neither: see isRepeatDraw, which keeps it
+/// from running at all); one longer is a stall, a scrub or a dropped frame.
+/// Both are clamped rather than believed: an unclamped delta after a window
+/// drag would ask the engine for seconds of signal in one block.
 constexpr double kMinFrameSeconds = 1.0 / 240.0;
 constexpr double kMaxFrameSeconds = 1.0 / 24.0;
 constexpr double kFirstFrameSeconds = 1.0 / 60.0;
@@ -64,6 +68,18 @@ constexpr float kPictureAspect = 4.0f / 3.0f;
 /// component is an exact multiple of 1/255, so the row reads back as exactly
 /// (51, 255, 102) and the harness can compare it byte for byte.
 constexpr float kCursorR = 51.0f / 255.0f, kCursorG = 1.0f, kCursorB = 102.0f / 255.0f;
+} // namespace
+
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	slowscan::diag::init();
+	slowscan::diag::info( message );
+}
 } // namespace
 
 Slowscan::Slowscan() :
@@ -179,9 +195,16 @@ Slowscan::Slowscan() :
 	for( FFUInt32 i = SS_CURSOR; i <= SS_RESTART; ++i )
 		SetParamGroup( i, "Display" );
 
+	//Nothing here touches the disk, the GL or a shell: Arena 7.29
+	//instantiates the next plugin while it deinitialises the last on another
+	//thread, and a slow constructor loses the SDK's prototype mid-
+	//instantiateGL. The log folder is made with the first log line, in InitGL
+	//(`sstest --construct`).
 	FFGLLog::LogToHost( "Created slowscan effect" );
 
-	diag::init();
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 //---------------------------------------------------------------------------
@@ -229,6 +252,17 @@ double Slowscan::elapsedSeconds()
 			if( secondsVotes >= kClockVotes || millisVotes >= kClockVotes )
 			{
 				clockScale = millisVotes > secondsVotes ? 0.001 : 1.0;
+				//The frame this settles is measured on ONE clock. The frame
+				//before it was read off the wall clock (zero at this plugin's
+				//construction) and this one comes off the host's (Resolume's
+				//is milliseconds since it launched, a day's worth on the Mac),
+				//so a step from the one to the other is not a frame at all: it
+				//clamped to 1/24 s, a jump of a few lines at the moment the
+				//unit was decided. Restate the last reading on the host's
+				//clock, and this frame's step is the host's own
+				//(`sstest --clock`).
+				if( lastSeconds >= 0.0 )
+					lastSeconds = lastRawTime * clockScale;
 				diag::info( std::string( "host clock is " )
 				            + ( clockScale == 0.001 ? "milliseconds" : "seconds" ) );
 			}
@@ -241,6 +275,43 @@ double Slowscan::elapsedSeconds()
 	//Until the unit is settled, run on the real clock rather than assume one:
 	//wrong in origin but right in rate.
 	return clockScale != 0.0 ? raw * clockScale : wallNow;
+}
+
+bool Slowscan::isRepeatDraw()
+{
+	//Resolume draws each instant two or more times -- the output, the
+	//preview, the thumbnails -- with SetTime repeating the same time. Each of
+	//those draws used to run a frame's worth of signal (the clamp made a
+	//zero-length frame 1/240 s), so three draws an instant scanned the
+	//picture half as fast again as Speed said, and more thumbnails faster
+	//still. A draw whose host time has not moved is the instant again: it
+	//composes the picture already received, at its own size, and advances
+	//nothing.
+	//
+	//Only a short run of them. More than kMaxRepeats in a row is a clock that
+	//has stopped -- a host that never moves it -- and every draw counts
+	//again, as it did before repeats were known.
+	if( !hostTimeSeen || debugCountEveryDraw )
+		return false;
+	const double raw = hostTime;
+	//Seconds once the unit is settled. Until then the raw reading is taken
+	//as seconds, which on a millisecond host calls only an exact repeat one.
+	const double scale = clockScale != 0.0 ? clockScale : 1.0;
+	if( lastDrawTime >= 0.0 )
+	{
+		const double step = ( raw - lastDrawTime ) * scale;
+		if( step >= 0.0 && step < kRepeatSeconds )
+		{
+			if( ++repeatRun <= kMaxRepeats )
+				return true;
+		}
+		else
+		{
+			repeatRun = 0;
+		}
+	}
+	lastDrawTime = raw;
+	return false;
 }
 
 //---------------------------------------------------------------------------
@@ -434,9 +505,22 @@ bool Slowscan::ensurePictureTexture( int w, int h )
 
 FFResult Slowscan::InitGL( const FFGLViewportStruct* vp )
 {
+	//Compiling and the quad's buffers bind through ffglex's scoped helpers,
+	//which leave 0 behind them, not the host's.
+	HostGLState host;
+	host.restoreOnExit = !debugLeaveGLState;
+
+	//The log's first line, and the folder made for it: here, not in the
+	//constructor.
+	diag::init();
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR )
 	            + " renderer=" + glStringOrUnknown( GL_RENDERER )
 	            + " version=" + glStringOrUnknown( GL_VERSION ) );
+
+	//A fresh context has no picture to draw again: the first draw advances.
+	lastDrawTime     = -1.0;
+	repeatRun        = 0;
+	lastDrawRepeated = false;
 
 	if( !compileShaders() )
 	{
@@ -455,24 +539,12 @@ FFResult Slowscan::InitGL( const FFGLViewportStruct* vp )
 	return CFFGLPlugin::InitGL( vp );
 }
 
-FFResult Slowscan::ProcessOpenGL( ProcessOpenGLStruct* pGL )
+bool Slowscan::advance( const FFGLTextureStruct& input )
 {
-	if( pGL->numInputTextures < 1 || pGL->inputTextures[ 0 ] == nullptr )
-		return FF_FAIL;
-
-	const FFGLTextureStruct& input = *pGL->inputTextures[ 0 ];
-
-	//The host's viewport, not the one InitGL was handed: Resolume changes
-	//composition resolution without reinitialising the plugin. Captured up
-	//front and restored before the composite, because ScopedFBOBinding
-	//restores the framebuffer and ONLY the framebuffer.
-	GLint hostViewport[ 4 ] = { 0, 0, 0, 0 };
-	glGetIntegerv( GL_VIEWPORT, hostViewport );
-	const int outputW = std::max( 1, static_cast< int >( hostViewport[ 2 ] ) );
-	const int outputH = std::max( 1, static_cast< int >( hostViewport[ 3 ] ) );
-
 	//------------------------------------------------------------------
-	// The controls, the audio, the restart.
+	// The controls, the audio, the restart. A repeat applies none of them,
+	// so every draw of one instant shows the same thing; a press waits for
+	// the next instant.
 	//------------------------------------------------------------------
 	engine.SetParams( resolve() );
 	readAudio();
@@ -492,12 +564,12 @@ FFResult Slowscan::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	if( !ensureReadback( txW, txH ) )
 	{
 		diag::error( "could not allocate the readback buffer" );
-		return FF_FAIL;
+		return false;
 	}
 	if( !ensurePictureTexture( engine.Rx().Width(), engine.Rx().Height() ) )
 	{
 		diag::error( "could not allocate the picture texture" );
-		return FF_FAIL;
+		return false;
 	}
 
 	//------------------------------------------------------------------
@@ -551,7 +623,7 @@ FFResult Slowscan::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	// 3. The received picture, up to the GPU.
 	//------------------------------------------------------------------
 	if( !ensurePictureTexture( engine.Rx().Width(), engine.Rx().Height() ) )
-		return FF_FAIL;
+		return false;
 	engine.Rx().Composite( pictureRgb );
 	if( debugRowOffset != 0 && pictureHeight > 0 )
 	{
@@ -563,47 +635,77 @@ FFResult Slowscan::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	glPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
 	glTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, pictureWidth, pictureHeight, GL_RGB, GL_UNSIGNED_BYTE, pictureRgb.data() );
 	glBindTexture( GL_TEXTURE_2D, 0 );
+	return true;
+}
+
+FFResult Slowscan::ProcessOpenGL( ProcessOpenGLStruct* pGL )
+{
+	if( pGL->numInputTextures < 1 || pGL->inputTextures[ 0 ] == nullptr )
+		return FF_FAIL;
+
+	const FFGLTextureStruct& input = *pGL->inputTextures[ 0 ];
+
+	//Whatever this draw changes in the host's context is put back on the way
+	//out, by whichever return, and blending, depth, scissor and culling are
+	//off for its passes. See GLState.h.
+	HostGLState host;
+	host.restoreOnExit = !debugLeaveGLState;
+
+	//The host's viewport, not the one InitGL was handed: Resolume changes
+	//composition resolution without reinitialising the plugin. Captured up
+	//front and restored before the composite, because ScopedFBOBinding
+	//restores the framebuffer and ONLY the framebuffer.
+	const GLint* hostViewport = host.Viewport();
+	const int outputW         = std::max( 1, static_cast< int >( hostViewport[ 2 ] ) );
+	const int outputH         = std::max( 1, static_cast< int >( hostViewport[ 3 ] ) );
+
+	//------------------------------------------------------------------
+	// Steps 1-3, unless this instant has been drawn already (see
+	// isRepeatDraw): then the picture uploaded for it is composed again.
+	//------------------------------------------------------------------
+	const bool repeat = isRepeatDraw();
+	lastDrawRepeated  = repeat && pictureTexture != 0;
+	if( !lastDrawRepeated && !advance( input ) )
+		return FF_FAIL;
 
 	//------------------------------------------------------------------
 	// 4. The output.
 	//------------------------------------------------------------------
-	{
-		glBindFramebuffer( GL_FRAMEBUFFER, pGL->HostFBO );
-		glViewport( hostViewport[ 0 ], hostViewport[ 1 ], hostViewport[ 2 ], hostViewport[ 3 ] );
+	glBindFramebuffer( GL_FRAMEBUFFER, pGL->HostFBO );
+	glViewport( hostViewport[ 0 ], hostViewport[ 1 ], hostViewport[ 2 ], hostViewport[ 3 ] );
 
-		ScopedShaderBinding shader( composeShader.GetGLID() );
+	ScopedShaderBinding shader( composeShader.GetGLID() );
 
-		glActiveTexture( GL_TEXTURE0 );
-		glBindTexture( GL_TEXTURE_2D, input.Handle );
-		glActiveTexture( GL_TEXTURE1 );
-		glBindTexture( GL_TEXTURE_2D, pictureTexture );
-		glActiveTexture( GL_TEXTURE0 );
+	glActiveTexture( GL_TEXTURE0 );
+	glBindTexture( GL_TEXTURE_2D, input.Handle );
+	glActiveTexture( GL_TEXTURE1 );
+	glBindTexture( GL_TEXTURE_2D, pictureTexture );
+	glActiveTexture( GL_TEXTURE0 );
 
-		const FFGLTexCoords maxCoords = GetMaxGLTexCoords( input );
-		composeShader.Set( "InputTexture", 0 );
-		composeShader.Set( "PictureTexture", 1 );
-		composeShader.Set( "MaxUV", 1.0f, 1.0f );
-		composeShader.Set( "InputMaxUV", maxCoords.s, maxCoords.t );
+	const FFGLTexCoords maxCoords = GetMaxGLTexCoords( input );
+	composeShader.Set( "InputTexture", 0 );
+	composeShader.Set( "PictureTexture", 1 );
+	composeShader.Set( "MaxUV", 1.0f, 1.0f );
+	composeShader.Set( "InputMaxUV", maxCoords.s, maxCoords.t );
 
-		float rx, ry, rw, rh;
-		pictureRect( outputW, outputH, rx, ry, rw, rh );
-		//The rect is computed with y from the top; the shader's uv has y from
-		//the bottom, so the origin is the rect's BOTTOM edge measured up.
-		composeShader.Set( "RectOrigin", rx / outputW, ( outputH - ry - rh ) / outputH );
-		composeShader.Set( "RectSize", rw / outputW, rh / outputH );
-		glUniform2i( glGetUniformLocation( composeShader.GetGLID(), "PictureSize" ), pictureWidth, pictureHeight );
-		composeShader.Set( "CursorRow", CursorRowForTest() );
-		composeShader.Set( "RowsPerPixel", static_cast< float >( pictureHeight ) / std::max( rh, 1.0f ) );
-		composeShader.Set( "CursorColour", kCursorR, kCursorG, kCursorB );
-		composeShader.Set( "Mix", std::clamp( params[ SS_MIX ], 0.0f, 1.0f ) );
+	float rx, ry, rw, rh;
+	pictureRect( outputW, outputH, rx, ry, rw, rh );
+	//The rect is computed with y from the top; the shader's uv has y from
+	//the bottom, so the origin is the rect's BOTTOM edge measured up.
+	composeShader.Set( "RectOrigin", rx / outputW, ( outputH - ry - rh ) / outputH );
+	composeShader.Set( "RectSize", rw / outputW, rh / outputH );
+	glUniform2i( glGetUniformLocation( composeShader.GetGLID(), "PictureSize" ), pictureWidth, pictureHeight );
+	composeShader.Set( "CursorRow", CursorRowForTest() );
+	composeShader.Set( "RowsPerPixel", static_cast< float >( pictureHeight ) / std::max( rh, 1.0f ) );
+	composeShader.Set( "CursorColour", kCursorR, kCursorG, kCursorB );
+	composeShader.Set( "Mix", std::clamp( params[ SS_MIX ], 0.0f, 1.0f ) );
 
-		quad.Draw();
+	quad.Draw();
 
-		glActiveTexture( GL_TEXTURE1 );
-		glBindTexture( GL_TEXTURE_2D, 0 );
-		glActiveTexture( GL_TEXTURE0 );
-		glBindTexture( GL_TEXTURE_2D, 0 );
-	}
+	glActiveTexture( GL_TEXTURE1 );
+	glBindTexture( GL_TEXTURE_2D, 0 );
+	glActiveTexture( GL_TEXTURE0 );
+	glBindTexture( GL_TEXTURE_2D, 0 );
 
 	return FF_SUCCESS;
 }
@@ -628,6 +730,8 @@ void Slowscan::releaseBuffers()
 
 FFResult Slowscan::DeInitGL()
 {
+	HostGLState host;
+	host.restoreOnExit = !debugLeaveGLState;
 	readbackShader.FreeGLResources();
 	composeShader.FreeGLResources();
 	quad.Release();

@@ -25,7 +25,9 @@
 namespace slowscan::diag
 {
 
-/// Open the log file and record the plugin build, once per process.
+/// Record the plugin build, once per process. Called from InitGL, never the
+/// constructor: the first line written makes the log folder (mkdir(2), no
+/// shell), and a plugin's constructor must not touch the disk.
 void init();
 
 void info( const std::string& message );

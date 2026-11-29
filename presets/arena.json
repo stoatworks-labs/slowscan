@@ -1,0 +1,61 @@
+{
+  "SW Slowscan": {
+    "kind": "effect",
+    "uid": "SS01",
+    "keep": [
+      "Mode",
+      "Speed",
+      "Transmit",
+      "Audio",
+      "Audio QRM",
+      "Bin Spacing",
+      "Cursor",
+      "Aspect",
+      "Mix",
+      "Opacity"
+    ],
+    "presets": [
+      {
+        "name": "Clean Path",
+        "params": {
+          "SNR": 1.0,
+          "Fade Depth": 0,
+          "Clock Error": 0.5
+        }
+      },
+      {
+        "name": "Below the FM Threshold",
+        "params": {
+          "SNR": 0.26
+        }
+      },
+      {
+        "name": "Deep Fast Fading",
+        "params": {
+          "Fade Depth": 1.0,
+          "Fade Rate": 0.75
+        }
+      },
+      {
+        "name": "Ghost Echo",
+        "params": {
+          "Multipath": 0.75,
+          "Multipath Level": 0.6
+        }
+      },
+      {
+        "name": "Carrier on Frequency",
+        "params": {
+          "QRM Freq": 0.8,
+          "QRM Level": 0.4
+        }
+      },
+      {
+        "name": "Bad Sound Card",
+        "params": {
+          "Clock Error": 1.0
+        }
+      }
+    ]
+  }
+}

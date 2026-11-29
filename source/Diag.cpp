@@ -7,6 +7,9 @@
 
 #if defined( _WIN32 )
 	#include <windows.h>
+#else
+	#include <sys/stat.h>
+	#include <sys/types.h>
 #endif
 
 namespace slowscan::diag
@@ -17,7 +20,8 @@ constexpr const char* kAppName = "slowscan";
 
 std::mutex g_mutex;
 std::string g_path;
-bool g_ready = false;
+bool g_ready     = false;///< the folder made and the file named
+bool g_announced = false;///< init() has written its line
 
 std::string environmentVariable( const char* name )
 {
@@ -67,8 +71,21 @@ void createDirectories( const std::string& path )
 	}
 	CreateDirectoryA( path.c_str(), nullptr );
 #else
-	std::string command = "mkdir -p '" + path + "'";
-	(void)std::system( command.c_str() );
+	//mkdir(2) a component at a time, which is all `mkdir -p` does. This was
+	//`std::system( "mkdir -p '" + path + "'" )`: a fork and an exec of a
+	//shell, 3-8 ms, in the plugin's constructor; and a quote anywhere in the
+	//path -- a $HOME of /Users/o'brien -- ended the quoted string early, the
+	//shell refused the line, and the folder was never made, so nothing was
+	//ever logged.
+	std::string partial;
+	partial.reserve( path.size() );
+	for( size_t i = 0; i < path.size(); ++i )
+	{
+		if( path[ i ] == '/' && !partial.empty() )
+			(void)::mkdir( partial.c_str(), 0755 );
+		partial += path[ i ];
+	}
+	(void)::mkdir( path.c_str(), 0755 );
 #endif
 }
 
@@ -86,11 +103,31 @@ std::string timestamp( const char* format )
 	return buffer;
 }
 
+std::string fileIn( const std::string& directory )
+{
+#if defined( _WIN32 )
+	return directory + "\\" + kAppName + "." + timestamp( "%Y-%m-%d" ) + ".log";
+#else
+	return directory + "/" + kAppName + "." + timestamp( "%Y-%m-%d" ) + ".log";
+#endif
+}
+
+/// The folder is made, and the file named, by the first line written --
+/// never by the constructor, which must not touch the disk. Holds g_mutex.
+void readyLocked()
+{
+	if( g_ready )
+		return;
+	const std::string directory = logDirectory();
+	createDirectories( directory );
+	g_path  = fileIn( directory );
+	g_ready = true;
+}
+
 void write( const char* level, const std::string& message )
 {
 	std::lock_guard<std::mutex> lock( g_mutex );
-	if( !g_ready )
-		return;
+	readyLocked();
 
 	// Opened and closed per line rather than held open. An effect logs a
 	// handful of lines per session, and a plugin holding a file handle open
@@ -108,17 +145,9 @@ void init()
 {
 	{
 		std::lock_guard<std::mutex> lock( g_mutex );
-		if( g_ready )
+		if( g_announced )
 			return;
-
-		const std::string directory = logDirectory();
-		createDirectories( directory );
-#if defined( _WIN32 )
-		g_path = directory + "\\" + kAppName + "." + timestamp( "%Y-%m-%d" ) + ".log";
-#else
-		g_path = directory + "/" + kAppName + "." + timestamp( "%Y-%m-%d" ) + ".log";
-#endif
-		g_ready = true;
+		g_announced = true;
 	}
 
 	info( std::string( "plugin loaded build=" ) + __DATE__ + " " + __TIME__ );
@@ -142,7 +171,7 @@ void error( const std::string& message )
 std::string logPath()
 {
 	std::lock_guard<std::mutex> lock( g_mutex );
-	return g_path;
+	return g_ready ? g_path : fileIn( logDirectory() );
 }
 
 } // namespace slowscan::diag

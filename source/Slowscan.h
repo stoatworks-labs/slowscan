@@ -146,9 +146,26 @@ public:
 	/// Negative control: upload the picture shifted down by this many rows.
 	/// `--render` must see the frame disagree with the decoder.
 	void DebugUploadRowOffset( int rows ) { debugRowOffset = rows; }
+	/// Negative control: advance on every draw, the same instant drawn again
+	/// included, as the plugin did before it knew a repeat. `--repeats` must
+	/// see the signal run fast.
+	void DebugCountEveryDraw( bool on ) { debugCountEveryDraw = on; }
+	/// Negative control: leave the GL state as the passes left it.
+	/// `--glstate` must see it.
+	void DebugLeaveGLState( bool on ) { debugLeaveGLState = on; }
+	/// Whether the last ProcessOpenGL drew an instant it had already drawn.
+	bool LastDrawRepeatedForTest() const { return lastDrawRepeated; }
+
+	/// Closer together than this on the host's clock is the same instant.
+	static constexpr double kRepeatSeconds = 0.0005;
+	/// More repeats in a row than this is a clock that has stopped, not an
+	/// instant drawn again, and every draw counts once more.
+	static constexpr int kMaxRepeats = 8;
 
 private:
 	bool compileShaders();
+	bool advance( const FFGLTextureStruct& input );
+	bool isRepeatDraw();
 	double frameSecondsFor( double seconds );
 	bool ensureReadback( int w, int h );
 	bool ensurePictureTexture( int w, int h );
@@ -188,10 +205,17 @@ private:
 	double lastSeconds  = -1.0;
 	std::chrono::steady_clock::time_point startTime;
 
+	//--- the same instant drawn again -------------------------------------
+	double lastDrawTime   = -1.0;///< raw host time of the last draw that advanced
+	int repeatRun         = 0;
+	bool lastDrawRepeated = false;
+
 	float params[ SS_COUNT ] = {};
 
-	bool debugFloatClock = false;
-	int debugRowOffset   = 0;
+	bool debugFloatClock     = false;
+	int debugRowOffset       = 0;
+	bool debugCountEveryDraw = false;
+	bool debugLeaveGLState   = false;
 
 	/// GetTextParameter hands the host a bare pointer, so the string has to
 	/// outlive the call.

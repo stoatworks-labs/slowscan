@@ -38,15 +38,26 @@
 #                   --vis         the header decodes to the mode it was sent in
 #                   --sync        Line Sync holds the edge within a pixel
 #                   --clock       a six-day host clock runs the same signal
+#                   --construct   the constructor takes microseconds and
+#                                 touches no disk; the first log line makes
+#                                 the folder, a quote in its path included
 #                   --names       nothing the host will silently truncate
 #                   --render      the frame is the decoder's picture, byte for
 #                                 byte; a resize mid-run keeps it
 #                   --raster      the lean, fitted again in the rendered frame
-#                   --negative    the checks can FAIL: fourteen broken models,
+#                   --negative    the checks can FAIL: sixteen broken models,
 #                                 each caught by the bound that should catch it
+#                   --repeats     an instant drawn again (output, thumbnail,
+#                                 preview) moves nothing; a stopped clock scans
+#                   --glstate     the host's GL state comes back as handed
+#                                 over, and none of it reaches the picture
 #   pipe          the fleet's --pipe frame format: a partial frame at EOF is
 #                 the end of the stream, a cue naming no control is refused,
 #                 and a reader that hangs up ends the run with exit 1.
+#   repeat        Resolume draws every instant two or more times (output,
+#                 preview, thumbnails) at one host time. A take drawn three
+#                 times an instant (--repeat 3) must be the take drawn once,
+#                 byte for byte, through --out and through --pipe.
 #   sweep         does every control change the picture. A GLSL uniform whose
 #                 name does not match the C++ is ignored without a word.
 #   bench         the render cost, for the record. Not pass/fail.
@@ -126,7 +137,7 @@ SSTEST="$BUILD/sstest"
 
 for size in 320x180 1280x720; do
 	step "physics at $size"
-	for check in timing slant levels threshold progressive vis sync clock names render raster negative; do
+	for check in construct timing slant levels threshold progressive vis sync clock names render raster negative repeats glstate; do
 		if out=$("$SSTEST" --$check --size $size 2>&1); then
 			pass "sstest --$check: $( printf '%s\n' "$out" | grep -v '^$' | tail -1 )"
 		else
@@ -181,6 +192,30 @@ else
 fi
 rm -f "$raw" "$cues"
 
+#---------------------------------------------------------------------------
+# Three draws an instant, as Resolume makes them, against one. Before the
+# repeat guard every draw ran a frame's worth of signal and the take drawn
+# three times scanned half as fast again.
+#---------------------------------------------------------------------------
+step "repeat"
+once=$( mktemp ); thrice=$( mktemp ); raw=$( mktemp )
+"$SSTEST" --out "$once.png" --size 320x180 --frames 200 >/dev/null 2>&1
+"$SSTEST" --out "$thrice.png" --size 320x180 --frames 200 --repeat 3 >/dev/null 2>&1
+if [ -s "$once.png" ] && cmp -s "$once.png" "$thrice.png"; then
+	pass "200 frames drawn three times an instant are the frames drawn once, byte for byte (--out)"
+else
+	fail "200 frames drawn three times an instant differ from the frames drawn once (--out)"
+fi
+head -c $(( 64 * 36 * 4 * 30 )) /dev/urandom > "$raw"
+"$SSTEST" --pipe --size 64x36 < "$raw" > "$once" 2>/dev/null
+"$SSTEST" --pipe --size 64x36 --repeat 3 < "$raw" > "$thrice" 2>/dev/null
+if [ -s "$once" ] && cmp -s "$once" "$thrice"; then
+	pass "30 piped frames drawn three times an instant are the frames drawn once, byte for byte (--pipe)"
+else
+	fail "30 piped frames drawn three times an instant differ from the frames drawn once (--pipe)"
+fi
+rm -f "$once" "$thrice" "$once.png" "$thrice.png" "$raw"
+
 step "sweep"
 if out=$(python3 tools/sweep.py --binary "$SSTEST" 2>/dev/null); then
 	pass "$( printf '%s\n' "$out" | tail -1 )"
@@ -190,7 +225,7 @@ else
 fi
 
 step "bench (for the record)"
-"$SSTEST" --bench --bench-frames 60 2>&1 | sed -n '4,9p' | sed 's/^/   /'
+"$SSTEST" --bench --bench-frames 60 2>&1 | sed -n '4,10p' | sed 's/^/   /'
 "$SSTEST" --engine 2>&1 | sed -n '3,8p' | sed 's/^/   /'
 
 BUNDLE="$BUILD/Slowscan.bundle"
@@ -254,6 +289,22 @@ if [ "$(uname)" = "Darwin" ] && [ -d "$BUNDLE" ]; then
 	else
 		printf '   skipped: oxbow not built at %s\n' "$OXBOW"
 	fi
+fi
+
+# ---------------------------------------------------------------------------
+# Arena presets: the XML compiled into the plugin (presets/arena/**.xml) must be
+# what presets/arena.json says, built by the fleet kit in
+# stoatworks-backend/resolume-presets. The kit lives outside this repo, so a
+# machine without the backend checkout skips the check.
+# ---------------------------------------------------------------------------
+step "Arena presets"
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	pass "presets/arena/**.xml agrees with presets/arena.json"
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
 fi
 
 printf '\n'
