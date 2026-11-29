@@ -16,7 +16,7 @@ captured from Resolume. Martin M1 at 40x through a 15 dB channel with deep fadin
 clock 60 ppm fast. The card scrolls, so the picture arriving (above the cursor) isn't the
 picture it's overwriting (below it).*
 
-> **Before you rely on this:** it's **v0.1.0**, and still early days. The radio is
+> **Before you rely on this:** this is **v0.1.1**, and still early days. The radio is
 > measured rather than asserted, by a harness that drives the real plugin class and the signal
 > chain it owns. Every line, segment and pixel boundary of Martin M1, Scottie S1 and Robot 36
 > lands on its constant to the sample over a whole picture. A receiver clock error leans a
@@ -24,11 +24,13 @@ picture it's overwriting (below it).*
 > decoder's picture and again in the rendered frame at two rasters. Above the FM threshold the
 > pixel noise is within **2%** of the discriminator's closed form, and the threshold is measured
 > at **3.70 dB** SNR against Rice's **3.11 dB**. Line Sync takes a 75-pixel slant down to
-> **0.24 px**. Speed changes nothing per sample, bit for bit. Fourteen models, broken on
+> **0.24 px**. Speed changes nothing per sample, bit for bit. Sixteen models, broken on
 > purpose, all fail the checks, and all 20 controls the harness can sweep change the picture.
-> It's **never been loaded into Resolume on macOS**. The one host it's run in there is the
-> fleet's own test host, `oxbow`, for 120 frames.
-> On Windows, a build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with every control matching what the plugin declares, but on software rendering, so that says nothing about a GPU. The three controls that follow the music, Audio, Audio QRM and Bin Spacing, couldn't be tried there, because the test machine has no sound device.
+> On macOS, v0.1.1 has only had its presets checked in Resolume: in Arena 7.29 all six are
+> listed and each recalls exactly through Arena's REST API, and each was drawn there as a
+> still, never watched moving. Apart from that, the one host it's run in there is the fleet's
+> own test host, `oxbow`, for 120 frames.
+> On Windows, a build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with every control matching what the plugin declares, but on software rendering, so that says nothing about a GPU. The three controls that follow the music, Audio, Audio QRM and Bin Spacing, couldn't be tried there, because the test machine has no sound device. v0.1.1 on Windows: WINDOWS_PENDING.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -118,11 +120,20 @@ Two things keep that clock from misbehaving:
 
 - **Each frame's duration is clamped between 1/240 and 1/24 of a second.** A stall, a scrub or
   a dropped frame never asks the radio for more than 1/24 s of signal at once. And a clock that
-  doesn't move still advances 1/240 s a frame: if the host keeps drawing while its clock is
+  has stopped still advances 1/240 s a frame: if the host keeps drawing while its clock is
   stopped, the transmission slows to a quarter of its speed at 60 fps, but doesn't freeze.
+  From v0.1.1 a draw at the same time as the one before is the same instant again (below),
+  and only more than eight of those in a row count as a stopped clock.
 - **For the first few frames after it loads**, the effect runs on its own steady clock while it
   works out whether the host counts time in seconds or milliseconds. Then it switches to the
-  host's.
+  host's. From v0.1.1 the frame it switches on takes the host's own step; before, that one
+  frame jumped a full 1/24 s, a few lines at once.
+
+Resolume draws each frame more than once, for its output, its preview and its thumbnails, at
+the same time. From v0.1.1 only the first draw of an instant runs the radio: the others show
+the picture already received, at their own size, so the preview and the output agree and the
+signal runs at the Speed you set. Before, each draw ran at least 1/240 s of signal, and with
+three draws a frame the pictures arrived half as fast again as Speed said.
 
 Everything in the channel is defined **per second of signal, not of video**. So at 40x a
 0.3 Hz fade happens forty times as fast on screen. That's correct (the whole signal is sped
@@ -297,6 +308,46 @@ frozen screen, and it lands exactly where a decoded one would have.
 
 ---
 
+## Presets in Resolume's preset menu
+
+From v0.1.1, Resolume's own preset menu, the dropdown at the top of the effect's panel, has six
+presets for SW Slowscan. The plugin has no Preset control, so all six are Arena-only. Each sets
+the whole **Channel** and **Receiver** groups: the values named here, and the defaults for the
+rest. So **Rx Bandwidth** goes back to about 1.2 kHz, **Sync** to Free-run and **Slant Correct**
+to 0 whichever you pick.
+
+- **Clean Path**: **SNR** 40 dB, **Fade Depth** 0 (a wire) and **Clock Error** 0 ppm. The
+  picture comes through clean and stands up straight.
+- **Below the FM Threshold**: **SNR** down to 3 dB, at the FM threshold, so the discriminator
+  slips whole cycles and the picture breaks up into speckle and streaks. The header often fails
+  too, and the receiver starts the picture by hand.
+- **Deep Fast Fading**: **Fade Depth** 1, pure Rayleigh, and **Fade Rate** 1.26 Hz, on the
+  default 25 dB path. Bands of noisy lines come and go, and more of them as Speed goes up.
+- **Ghost Echo**: **Multipath** 6 ms at a **Multipath Level** of 0.6. Every edge gets a coloured
+  echo about 13 pixels to its right in Martin M1.
+- **Carrier on Frequency**: **QRM Level** 0.4 at the default **QRM Freq**, 1893 Hz, in the
+  middle of the picture's tones. The picture fills with fine stripes; tune QRM Freq to change
+  them.
+- **Bad Sound Card**: **Clock Error** +300 ppm, the end of the range. The picture leans 0.29
+  pixels a line in Martin M1, 75 over the picture (a little over half that in Robot 36), and each colour scan
+  picks up the end of the one before down the slanted edge. Set **Slant Correct** to the end
+  too, or switch **Sync** to Line Sync, and it stands up again.
+
+There's nothing to install. The first time Arena or Avenue loads Slowscan, it writes them into
+`Documents/Resolume Arena/Presets/Video Effects/SW Slowscan/` (Avenue's own folders in Avenue)
+before Resolume reads that folder, so they're there on the first launch. Loaded anywhere but
+Resolume, it writes nothing.
+
+They leave the **Mode** group (**Mode**, **Speed**, **Transmit**), the audio controls
+(**Audio**, **Audio QRM**, **Bin Spacing**), **Cursor**, **Aspect**, **Mix** and Resolume's own
+Opacity alone: what's sent and how fast, what you've routed in, and how it sits on your layer.
+
+Slowscan only replaces a preset it wrote and you haven't changed: edit one and yours stays,
+delete one and it stays gone. Delete the whole `SW Slowscan` folder to get them all back. Set
+the environment variable `STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
+
+---
+
 ## How it works
 
 Each frame, in order:
@@ -370,6 +421,14 @@ Try the other Bin Spacing.
 **A switch of Mode takes a moment.** A mode change applies to the next picture, as a station's
 would. Press Restart to start it now.
 
+**Pictures arrive faster than Speed says, or the preview doesn't match the output.** From
+v0.1.1 they shouldn't. Resolume draws the same frame again for its preview, its output and its
+thumbnails, and each of those used to run the radio on. A repeated draw now shows the picture
+already received. If you still see it, it's a bug worth reporting, with the host and version.
+
+**A preset didn't change the Mode or the Speed.** None of them touch the Mode group, the audio
+controls, Cursor, Aspect or Mix (see *Presets in Resolume's preset menu*). Set those yourself.
+
 **The effect does nothing at all.** A shader that won't compile looks just like that. The
 actual message is in the log:
 
@@ -380,17 +439,22 @@ Windows  %LOCALAPPDATA%\slowscan\logs\slowscan.YYYY-MM-DD.log
 
 It records the GL vendor and version at load, which shader failed if one did, whether the
 buffers couldn't be allocated, and which unit (seconds or milliseconds) it decided the host's
-clock is in.
+clock is in. From v0.1.1 it also says what it did to the presets in Resolume's preset folder:
+how many it wrote, updated and left alone. The folder and the file are made with the first line
+logged, by the plugin itself rather than a shell command, and on macOS an apostrophe in your
+home folder's name no longer stops the log being written.
 
 ---
 
 ## Known limits
 
-- **Never loaded into Resolume on macOS**, and nothing has driven the controls in a show. On
-  Windows it loads and renders in Arena, on software rendering, with every control as declared.
-  How 21 controls in four groups read in the inspector on a Mac, how Resolume routes audio into the
-  Audio input, the layout of its 64 bins, and what its clock does over a long session are all
-  untested.
+- **On macOS, Resolume has only checked the presets**, and nothing has driven the controls in a
+  show. In Arena 7.29 all six presets are listed and recalled exactly through its REST API, and
+  drawn as stills; none was watched moving, so the v0.1.1 fixes are proven by the harness, not in
+  Resolume. On Windows v0.1.0 loads and renders in Arena, on software rendering, with every
+  control as declared; v0.1.1 on Windows: WINDOWS_PENDING. How 21 controls in four groups read
+  in the inspector on a Mac, how Resolume routes audio into the Audio input, the layout of its 64
+  bins, and what its clock does over a long session are all untested.
 - **The audio is noise shaped by the spectrum**, not the music itself, because a spectrum is all
   an effect is given. Bin Spacing is a guess made visible.
 - **The fading is flat** across the band, and the channel is at most two paths. A propagation
@@ -403,7 +467,8 @@ clock is in.
 - **Three modes.** No Martin M2, Scottie S2/DX, Robot 72 or PD modes.
 - **Up to 3.7 ms of CPU a frame** at 120x with everything on, on Resolume's render thread. On a
   busy show machine that might be too much, in which case lower Speed.
-- **No presets** and no OpenFX version.
+- **No Preset control.** The six presets are in Resolume's own menu only (see *Presets in
+  Resolume's preset menu*), and there's no OpenFX version.
 
 ---
 

@@ -20,6 +20,11 @@ rate feeding a GL renderer; ferric and compander for one-dimensional processing 
 scan order; pilot for a picture that arrives progressively over an audio channel,
 and its probe validator; tinsel and pitch for the harness, sweep, verify and CI.
 
+Released at **v0.1.0** on 2026-09-23. **v0.1.1** (next) adds Arena-native presets (six,
+see "Arena-native presets (v0.1.1)") and the fixes under "Resolume's habits, found for
+v0.1.1" in the traps. On macOS Resolume has only checked its presets; v0.1.1 on Windows:
+WINDOWS_PENDING.
+
 ---
 
 ## The one idea
@@ -81,8 +86,12 @@ session. **This session did not re-read Barber's document.** What it did check:
 | `source/sstv/Rng.h` | vectrix's seeded xorshift128+. |
 | `source/Controls.h` | What a 0..1 slider means in dB, Hz, ms, ppm. |
 | `source/shaders/*.cpp` | Three complete shaders: the vertex quad, the readback, the compose. |
-| `source/Slowscan.{h,cpp}` | The plugin: parameters, the clock, the readback and its PBOs, the upload, the compose. |
-| `source/PassBuffer.*`, `Diag.*` | tinsel's FFGLFBO with the leak fixed; a log file. |
+| `source/Slowscan.{h,cpp}` | The plugin: parameters, the clock, the repeat guard (`isRepeatDraw`), `advance()` (the controls, the readback and its PBOs, the signal, the upload), the compose. |
+| `source/GLState.h` | `HostGLState`: the host's GL state saved on entry to InitGL, ProcessOpenGL and DeInitGL and put back on exit; blend, depth, scissor and cull off and pixel buffers unbound for the plugin's passes. |
+| `source/PassBuffer.*`, `Diag.*` | tinsel's FFGLFBO with the leak fixed; a log file, its folder made by mkdir(2) on the first line. |
+| `source/ArenaPresets.*`, `cmake/ArenaPresets.cmake` | The fleet kit's installer and embedder, vendored by the kit's `sync.sh`: fix the master, never here. |
+| `presets/arena.json` | The six Arena presets, by hand; `presets/arena-schema.json` is Arena's control list, harvested. |
+| `presets/arena/` | The preset XML, built by the kit from `arena.json`, committed, and compiled in. |
 | `tools/sstest/` | The harness: renders, measures, benchmarks. |
 | `tools/sweep.py`, `tools/verify.sh`, `tools/check-shaders.sh` | No dead controls; all of it; the GLSL through glslc. |
 
@@ -248,6 +257,61 @@ minutes of signal. The sweep compares Martin with Robot 36.
 pitch lost an uncommitted fix to `git checkout` after a mutation. Both mutations here
 were made on a committed, clean tree and reverted with `git checkout`.
 
+### Resolume's habits, found for v0.1.1
+
+Each was a real defect, and each has a check that fails on v0.1.0's code.
+
+**Resolume draws every instant two or more times** (output, preview, thumbnails), SetTime
+repeating the same time. Every draw ran a frame's worth of signal, and the 1/240 s clamp
+made a zero-length frame 1/240 s, so three draws an instant scanned 1.5x as fast as Speed
+said and the output and the preview of one instant disagreed (`--repeats` on v0.1.0: 1.500x,
+39 of 40 instants differing). The guard (`kRepeatSeconds` 0.0005, `kMaxRepeats` 8,
+`isRepeatDraw`): a draw whose host time has not moved re-composes the picture already
+uploaded, at its own size, and does nothing else. The controls, the audio, a pending
+Restart, the readback, the signal and the upload all live in **`advance()`**, which a repeat
+skips, so a press waits for the next instant. **Put any new per-frame work in `advance()`**,
+or it runs on every repeat. More than 8 in a row is a stopped clock, and every draw counts
+again (1/240 s each), so a host that never moves its clock still sees pictures arrive.
+Until the unit is voted the raw reading is taken as seconds, so on a millisecond host only
+an exact repeat is one. InitGL resets the guard: a fresh context has no picture to draw
+again.
+
+**The clock switch took a 1/24 s step.** Until four frames agree on the unit, the plugin
+runs on the wall clock, zero at construction. On the frame the vote settled, the step from
+the last wall reading to Resolume's (milliseconds since it launched, a day's worth on the
+Mac) clamped to 1/24 s, a jump of a few lines. `elapsedSeconds` now restates the last
+reading on the host's clock when the unit is decided, so that frame's step is the host's
+own. `--clock` paces a millisecond clock from 88,113,550 ms in real time and lets the vote
+decide: 34.16 ms off on v0.1.0, 0 now. **Any change of clock source must restate the last
+reading on the new clock**, never step across two.
+
+**The host's GL state was reset, not restored, and the host's state reached the picture.**
+Every `ffglex::Scoped*` leaves 0, not what it found: a draw left the host with no program,
+no vertex array, units 0 and 1 unbound, the active unit moved, its pack buffer unbound and
+pack and unpack alignment at 1. The other way, a blend or scissor the host left on reached
+the readback and the compose, and a bound pixel-unpack buffer failed every draw.
+`HostGLState` (`GLState.h`) now wraps InitGL, ProcessOpenGL and DeInitGL: 20 pieces of
+state saved on entry and put back on exit, by whichever return, with blend, depth, scissor
+and cull off and the pixel buffers unbound for the plugin's own passes. `--glstate` dirties
+all of it (an unpack buffer bound too) and checks the state handed back and the picture:
+10 of 19 not put back on v0.1.0, and every draw failed with the unpack buffer bound; 0 now.
+
+**A constructor must not shell out or touch the disk.** Arena 7.29 instantiates the next
+plugin while it deinitialises the last on another thread, and the SDK's prototype is
+deleted mid-instantiateGL behind a slow constructor. v0.1.0's made the log folder with
+`std::system( "mkdir -p '...'" )`: a fork and an exec, 4.9 ms, and a quote in the path
+ended the shell's quoting, so no folder and no log. `diag::init()` now runs in InitGL, and
+the folder is made by mkdir(2), a component at a time, with the first line written.
+`--construct` must see the process's FIRST constructor (main() puts it first, whatever
+order it is given in): 0.14 ms in the release run, bound 1 ms. It has no negative model;
+on v0.1.0's code it measured 4.9 ms. `installBundled` (the presets) is the one disk work
+the constructor does, only inside Arena or Avenue, and its summary line is what opens the
+log there.
+
+**The browser demo has the repeat guard but not its cap.** The page's clock stops only
+when the visitor pauses it, and a paused page should hold exactly; each redraw while paused
+used to run 1/240 s of signal. Keep `kMaxRepeats` out of `demo/plugin.js`.
+
 ### Inherited from the fleet, and all still true here
 
 `ScopedFBOBinding` does not restore the viewport (the host's is captured first and
@@ -290,12 +354,17 @@ differences are far inside every tolerance below.
 | `--vis` | decoded code; line 0's origin; a manual start's origin | exact code; origin within fs / FIR bandwidth = 7.35 samples (measured 1.0 decoded, 0.0 manual) | none |
 | `--sync` | edge spread under Line Sync at 300 ppm | two samples, one of sync detection and one of the station's pixel grid: 0.40–0.42 px (the spec asks one pixel; the derived bound is asserted); measured 0.24 | none |
 | `--clock` | running sample totals, fresh vs six-day | one sample: two ULPs of 5e5 s × s × fs is 5e-5 of a sample, so floors can differ by one only where the sum sits on an integer | none |
+| `--clock` switch (v0.1.1) | the step on the frame the unit vote settles, and every frame after, against the host's own, on a millisecond clock from 88,113,550 ms paced in real time | 1e-6 ms; measured 0 (9.008 ms against 9.008). v0.1.0: 34.16 ms off | none: the clock, not pixels; real-time pacing, so a loaded machine only moves which frame the vote lands on |
+| `--construct` (v0.1.1) | the process's first constructor: its time, and nothing on disk until the first log line, which must make the folder through a path with a quote and a space | 1 ms: a fork and an exec of a shell is 3–8 ms here idle; measured 0.14 ms in the release run (v0.1.0: 4.9) | none: no GL, so in `--offline`; it must run first in its process |
+| `--repeats` (v0.1.1) | 40 instants drawn three times (output, a quarter-size thumbnail, the preview) against once: samples run, the last frame, output against preview each instant; then 8 more draws at one time run nothing and the next four scan | **exact**: equal sample counts and equal bytes. v0.1.0: 1.500x, 39 of 40 differing | runs at the raster asked, the thumbnail a quarter of it; the guard is on host time, not pixels |
+| `--glstate` (v0.1.1) | a host state dirtied in all 20 items InitGL could touch and the 19 a draw does, then with a pixel-unpack buffer bound too; the picture under it against a clean run | **exact**: GL state is equal or it is not, and 0 bytes differ. v0.1.0: 10 of 19 not put back, every draw failed with the unpack buffer bound | this driver only; state restoration is API, not raster |
+| repeat (`verify.sh`, v0.1.1) | 200 frames through `--out`, and 30 random frames through `--pipe`, drawn once against `--repeat 3` | `cmp`: the same bytes | 320×180 and 64×36 |
 | `--render` exactness | frame bytes vs the decoder's picture | **exact**: `texelFetch` is nearest, `mix( clip, pic, 1 )` is `pic` exactly; probes need a 1/16-output-pixel margin, GL 4.1's minimum sub-pixel precision | **yes**: at 320×180 58,400 of 81,920 pixels cannot be resolved and the validator must say so; 23,520 are still compared |
 | `--render` Mix 0 | frame vs the input | **exact**: `mix( clip, pic, 0 )` is `clip`; the clip is sampled at texel centres of a same-size texture, and any weight error below half an 8-bit code survives rounding | relies on at least 8 bits of sub-texel precision, which every conformant GL has |
 | `--render` readback | quadrant primaries at the station | **exact** primaries, two picture pixels clear of each boundary (the box filter's footprint is at most one; the second is for the bilinear taps) | any width that is a multiple of 8 puts the taps on texel centres; both rasters are |
 | `--render` resize | rows not being written, before and after | **exact** bytes | the second size is 960×540 or 480×270 |
 | `--raster` | lean fitted in the rendered frame | per row: pw/rw picture px (the two output pixels either side of the crossing) + 1 (nearest sampling) + 1/pxS (the decoder's own edge), through 3/N: 0.018 at 1280×720, 0.030 at 320×180; measured within 5e-4. Also asserts the lean is resolved (larger than the tolerance) | **yes, and the tolerance is derived per raster**; the edge lands on picture pixel 120 at any width that is a multiple of 8 |
-| `--negative` | fourteen broken models fail | n/a | the two GL cases run at the raster asked |
+| `--negative` | sixteen broken models fail | n/a | the four GL cases run at the raster asked |
 | `sweep.py` | each control changes ≥ 1 subpixel | any change | run at 320×180 locally, 160×90 in CI |
 
 Two things are deliberately not relied on. Exact cancellation: no check asserts
@@ -329,9 +398,15 @@ must fail the named bound:
 | the parity bit sent wrong | `--vis` decoded | 6 of 10 |
 | the manual start clamped to the line's start (the draft's) | `--vis` "a manual start" | 3 of 10 |
 | Line Sync switched off | `--sync` "stays within" | 4 of 6 |
-| frame durations taken in float | `--clock` running totals | 1 of 3 |
+| frame durations taken in float | `--clock` running totals | 1 of 5 |
 | the picture uploaded one row low | `--render` byte for byte | 4 of 11 |
 | the Clock Error term dropped | `--raster` the rendered lean | 4 of 4 |
+| every draw advances, the same instant again included (v0.1.1) | `--repeats` "drawn three times run the signal" | 3 of 4 |
+| the host's state left as the passes left it (v0.1.1) | `--glstate` "hand back the host's framebuffers" | 3 of 4 |
+
+`--construct` has no wrong model: the wrong constructor is v0.1.0's, which measured 4.9 ms
+against the 1 ms bound. The two v0.1.1 hooks are `DebugCountEveryDraw` and
+`DebugLeaveGLState`, off in the plugin like the rest.
 
 The spec asks that a phase reset fail `--levels` "on its spectral-splatter bound".
 The ramp bound is that bound. Splatter outside 1000–2500 Hz is rejected by the
@@ -396,12 +471,16 @@ every other check in the harness. It is how the missing readback check was found
   shows. QRM is the ham's word for man-made interference.
 - **Speed is 1x–120x, log, default 40x**: a picture every three seconds.
 - **Frame durations are clamped to 1/240..1/24 s.** A stall or a scrub would
-  otherwise ask the engine for seconds of signal in one block.
+  otherwise ask the engine for seconds of signal in one block. From v0.1.1 a draw at
+  the same host time is not a frame at all (the repeat guard, in the traps), so the
+  1/240 s floor no longer turns a repeat into signal. It still catches a burst of calls
+  and a clock that has stopped.
 - **The knee is stated by the textbook's 1 dB definition** (see the trap).
 - **`--raster` runs at ±150 ppm.** That is large enough that the lean is resolved at
   320×180 (0.146 px/line against a 0.030 tolerance), and small enough that the edge
   stays clear of the scan's first settled pixels over the frame.
-- **No factory presets**, like pitch.
+- **No Preset control**, like pitch. From v0.1.1 there are six Arena-native presets in
+  Resolume's own menu (see "Arena-native presets (v0.1.1)"), but no control in the plugin.
 - **CI splits on GL**: `--offline` and glslc always; the rendered checks and the
   sweep with `--allow-no-gl`, which SKIPs loudly when there is no context at all.
 
@@ -432,11 +511,22 @@ Release build, at 320×180 and 1280×720.
   wrong) 0.0 samples off in all three modes; Auto VIS decodes three in turn.
 - **Sync.** 0.24 px spread at 300 ppm against Free-run's 75 px.
 - **Clock.** Running totals within one sample after six days; float fails 599/599.
+  From v0.1.1, the frame that switches onto a millisecond clock takes the host's own
+  step (9.008 ms against 9.008; v0.1.0 34.16 ms off).
+- **Repeats** (v0.1.1). Three draws an instant run the signal of one (1.000x; v0.1.0
+  1.500x), the output and the preview agree on all 40 instants (v0.1.0: 39 differed),
+  and a stopped clock still scans after 8. verify.sh's repeat step: 200 frames through
+  `--out` and 30 through `--pipe` byte-identical at `--repeat 3`.
+- **GL state** (v0.1.1). 0 of 20 items left changed by InitGL, 0 of 19 by a draw, no GL
+  errors, the picture byte-identical under a dirty host; 40 of 40 draws with an unpack
+  buffer bound (v0.1.0: 10 of 19 left changed, every such draw failed).
+- **Constructor** (v0.1.1). 0.14 ms for the process's first (bound 1 ms; v0.1.0 4.9),
+  nothing on disk until the first log line.
 - **Render.** Byte for byte at both rasters; validator fires at 320×180; letterbox
   transparent; the readback the right way up; Mix 0 is the clip; resize mid-run
   keeps unwritten rows; Robot 36 after a restart renders exactly.
 - **Raster.** 0.14637 against 0.14634 px/line at 1280×720; 0.14684 at 320×180.
-- **Negative controls.** All fourteen fail as they should.
+- **Negative controls.** All sixteen fail as they should (fourteen in v0.1.0).
 - **Mutation.** Caught by `--render` and `--raster`, reverted.
 - **No dead controls.** All 20 sweepable parameters, at 320×180 and 160×90.
 - **Every shader compiles** through glslc.
@@ -459,11 +549,22 @@ Release build, at 320×180 and 1280×720.
   2.0 ms at 120x), 6 Msamples/s with multipath, QRM and audio on (3.7 ms at 120x).
   That is on the host's render thread. The table is the final `verify.sh` run; an
   earlier run minutes before read 1.01 / 1.01 / 1.04 / 0.33 / 2.54 on the same
-  shared machine.
+  shared machine. These are v0.1.0's; from v0.1.1 `--bench` adds a "40x, 3 draws" row
+  at 1080p, for the cost of an instant drawn as Resolume draws it.
+
+Added for v0.1.1, on macOS: `tools/verify.sh` passes against a fresh build, with
+`--construct`, `--repeats` and `--glstate` at both rasters, the repeat step and the
+Arena presets step. The plugin loaded in Arena 7.29, and every one of the six Arena
+presets is listed and recalls exactly through the REST API (`arena_presets.py check`).
+Each was drawn there as a still on a test picture (`arena_presets.py shots`); none was
+checked moving.
 
 ### Assumed, or not done
 
-- ☠️ **Never loaded into Resolume on macOS.** On Windows, v0.1.0's CI build passed
+- ☠️ **v0.1.1 in Resolume on macOS: only the presets** (Arena 7.29, through REST). The
+  repeat guard, the clock switch, `HostGLState` and the quiet constructor are proven by
+  the harness against what Arena 7.29 does, not watched in Arena. v0.1.1 on Windows:
+  WINDOWS_PENDING. On Windows, v0.1.0's CI build passed
   the fleet Arena gate 9 of 9 in Arena 7.27.1 on llvmpipe (2026-09-24): it loads,
   registers as `SW Slowscan` / `SS01` / effect, all 27 host controls match the
   declaration, it renders and the log is clean. 18 controls moved the picture (4 under
@@ -543,9 +644,59 @@ hooks (`Debug*`) and the About block.
   CPU ms. A picture half-painted over the last reads as a broken page without it.
 - **Clips**: bars first (a slant, a fringe and a smear read at a glance), then grid,
   scene, ramp, spot, detail. `showBackdrop` is on because Fit's letterbox is transparent.
-- **Presets are the page's own** (the plugin ships none), made only of its parameters:
+- **Presets are the page's own** (the plugin has no Preset control, and its six
+  Arena-native presets are Resolume's menu, not a control, so the page doesn't carry
+  them), made only of its parameters:
   clean path, below the FM threshold, deep fading, ghost, carrier on frequency, +300 ppm
   free-run / with Line Sync / slant-corrected, Robot 36, Auto VIS, real time, Live at 120x.
+- **v0.1.1: the repeat guard, less its cap.** `isRepeatDraw` and `advance()` are ported,
+  on the page's seconds clock, without `kMaxRepeats`: the page's clock stops only when the
+  visitor pauses, and a paused page holds exactly, where each redraw while paused used to
+  run 1/240 s of signal. The clock-switch fix has nothing to port (the page has no unit
+  vote), nor has `HostGLState` (WebGL has no host).
+
+---
+
+## Arena-native presets (v0.1.1)
+
+Six presets in Resolume's own preset menu, written by the fleet kit
+(`~/Projects/infrastructure/stoatworks-backend/resolume-presets/`): Clean Path, Below the
+FM Threshold, Deep Fast Fading, Ghost Echo, Carrier on Frequency and Bad Sound Card. Ledger
+`SS01`. The plugin has no Preset control, so all six are Arena-only, and
+`presets/arena.json` is the source, written by hand.
+
+- **Edit `presets/arena.json`, then build.**
+  `python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build <worktree>`
+  writes `presets/arena/Video Effects/SW Slowscan/*.xml`, which `cmake/ArenaPresets.cmake`
+  (`arena_presets_embed(slowscan_core … SS01)` in CMakeLists.txt) compiles in. Commit both
+  the JSON and the XML: the build only embeds the XML. verify.sh's "Arena presets" step is
+  the kit's `build . --check`, skipped loudly when the kit is missing (`ARENA_PRESETS_KIT`
+  overrides the path).
+- **A preset writes every control not in `keep`**: the ones it names, and the schema's
+  default for the rest (SNR, Fade Depth, Fade Rate, Multipath, Multipath Level, QRM Freq,
+  QRM Level, Rx Bandwidth, Sync, Clock Error, Slant Correct). So each is the defaults with
+  its changes, never a change layered on the operator's settings.
+- **`keep` (no preset touches them):** Mode, Speed, Transmit (what is sent and how fast),
+  Audio, Audio QRM, Bin Spacing (what is routed in, and the unmeasured bin layout), Cursor,
+  Aspect, Mix and Arena's Opacity. Restart is an event and the About block is text and
+  buttons: never carried.
+- **The values, in units** (`Controls.h`): Clean Path SNR 40 dB, Fade Depth 0, Clock Error
+  0 ppm; Below the FM Threshold SNR 3 dB; Deep Fast Fading Fade Depth 1, Fade Rate 1.26 Hz;
+  Ghost Echo Multipath 6 ms at level 0.6; Carrier on Frequency QRM Level 0.4 at the default
+  1893 Hz; Bad Sound Card Clock Error +300 ppm. In Arena they were listed, recalled exactly
+  and drawn as stills, never watched moving. Mode is kept, so a lean or an echo in pixels
+  depends on the operator's mode.
+- **Names are file names.** Arena drops commas from a listed name, and `build` refuses one.
+- **Against a running Arena:** `arena_presets.py harvest <worktree>` re-reads the control
+  list into `presets/arena-schema.json` (redo it when a control changes; a control taken
+  out of `keep` stops `build` until you do). `check` and `shots` need Arena restarted on
+  the new build, because it reads the preset folder once, at startup.
+- **The install:** the constructor calls `installBundled` once per process, only inside
+  Arena or Avenue. It replaces only a preset it wrote and the user hasn't edited, and never
+  deletes one, so a renamed or dropped preset stays on users' disks: keep the names stable.
+  `STOATWORKS_ARENA_PRESETS=off` stops it. `source/ArenaPresets.{h,cpp}` and
+  `cmake/ArenaPresets.cmake` are vendored by the kit's `sync.sh`: fix the master, never
+  here.
 
 ---
 
