@@ -7,7 +7,7 @@
 > host it's run in on a Mac is [oxbow](https://github.com/stoatworks-labs/oxbow), which is a
 > real FFGL host but isn't Resolume. On Windows, a build of v0.1.0 loads, registers and renders
 > in Resolume Arena 7.27.1 with every control as declared, on software rendering. v0.1.1 on
-> Windows: WINDOWS_PENDING. Everything else is measured by an offline harness that drives the
+> Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped). Everything else is measured by an offline harness that drives the
 > real plugin class and the signal chain it owns and checks each claim against its closed form,
 > with sixteen negative controls to show the checks can fail. The full rundown is under
 > [Status](#status).
@@ -253,7 +253,7 @@ renders, and Arena's log stays clean: 9 of 9 of the fleet gate's checks. 18 cont
 moved the picture, 4 of them under a precondition. The three audio-driven controls,
 Audio, Audio QRM and Bin Spacing, couldn't be tested, because win-lab has no sound
 device. Software rendering says nothing about a GPU or about speed. v0.1.1 on Windows:
-WINDOWS_PENDING.
+Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped).
 
 ### Not established
 

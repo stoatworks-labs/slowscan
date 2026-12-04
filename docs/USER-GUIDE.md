@@ -30,7 +30,7 @@ picture it's overwriting (below it).*
 > listed and each recalls exactly through Arena's REST API, and each was drawn there as a
 > still, never watched moving. Apart from that, the one host it's run in there is the fleet's
 > own test host, `oxbow`, for 120 frames.
-> On Windows, a build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with every control matching what the plugin declares, but on software rendering, so that says nothing about a GPU. The three controls that follow the music, Audio, Audio QRM and Bin Spacing, couldn't be tried there, because the test machine has no sound device. v0.1.1 on Windows: WINDOWS_PENDING.
+> On Windows, a build of v0.1.0 loads, registers and renders in Resolume Arena 7.27.1, with every control matching what the plugin declares, but on software rendering, so that says nothing about a GPU. The three controls that follow the music, Audio, Audio QRM and Bin Spacing, couldn't be tried there, because the test machine has no sound device. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped).
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -452,7 +452,7 @@ home folder's name no longer stops the log being written.
   show. In Arena 7.29 all six presets are listed and recalled exactly through its REST API, and
   drawn as stills; none was watched moving, so the v0.1.1 fixes are proven by the harness, not in
   Resolume. On Windows v0.1.0 loads and renders in Arena, on software rendering, with every
-  control as declared; v0.1.1 on Windows: WINDOWS_PENDING. How 21 controls in four groups read
+  control as declared; v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped). How 21 controls in four groups read
   in the inspector on a Mac, how Resolume routes audio into the Audio input, the layout of its 64
   bins, and what its clock does over a long session are all untested.
 - **The audio is noise shaped by the spectrum**, not the music itself, because a spectrum is all

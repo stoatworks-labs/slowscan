@@ -23,7 +23,7 @@ and its probe validator; tinsel and pitch for the harness, sweep, verify and CI.
 Released at **v0.1.0** on 2026-09-23. **v0.1.1** (next) adds Arena-native presets (six,
 see "Arena-native presets (v0.1.1)") and the fixes under "Resolume's habits, found for
 v0.1.1" in the traps. On macOS Resolume has only checked its presets; v0.1.1 on Windows:
-WINDOWS_PENDING.
+Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped).
 
 ---
 
@@ -564,7 +564,7 @@ checked moving.
 - ☠️ **v0.1.1 in Resolume on macOS: only the presets** (Arena 7.29, through REST). The
   repeat guard, the clock switch, `HostGLState` and the quiet constructor are proven by
   the harness against what Arena 7.29 does, not watched in Arena. v0.1.1 on Windows:
-  WINDOWS_PENDING. On Windows, v0.1.0's CI build passed
+  Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped). On Windows, v0.1.0's CI build passed
   the fleet Arena gate 9 of 9 in Arena 7.27.1 on llvmpipe (2026-09-24): it loads,
   registers as `SW Slowscan` / `SS01` / effect, all 27 host controls match the
   declaration, it renders and the log is clean. 18 controls moved the picture (4 under

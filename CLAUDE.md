@@ -136,7 +136,7 @@ timing, or any check's tolerance.
   moving). Everything else numeric is measured offline on macOS, plus an `oxbow` load. The
   Windows CI build of v0.1.0 passed the Arena gate 9 of 9 on win-lab (Arena 7.27.1,
   llvmpipe) on 2026-09-24; Audio, Audio QRM and Bin Spacing went untested there, because
-  win-lab has no sound device. v0.1.1 on Windows: WINDOWS_PENDING.
+  win-lab has no sound device. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none (2 skipped).
 - **The browser demo's signal chain is a port and nothing checks it.**
   `demo/sstv.js` re-implements `source/sstv/`, and `demo/plugin.js` re-implements
   `Controls.h` and `resolve()`. `check_shaders.py` covers the GLSL only. Change any of
