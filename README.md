@@ -35,15 +35,15 @@ rather than the plugin, and it has no audio input, so have a read of what
 
 ## Download
 
-**[v0.1.0](https://github.com/stoatworks-labs/slowscan/releases/tag/v0.1.0)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.1.1](https://github.com/stoatworks-labs/slowscan/releases/tag/v0.1.1)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`slowscan-0.1.0-macos-universal.dmg`](https://github.com/stoatworks-labs/slowscan/releases/download/v0.1.0/slowscan-0.1.0-macos-universal.dmg) | 236 KB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`slowscan-macos-universal.zip`](https://github.com/stoatworks-labs/slowscan/releases/latest/download/slowscan-macos-universal.zip) | 198 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`slowscan-0.1.1-macos-universal.dmg`](https://github.com/stoatworks-labs/slowscan/releases/download/v0.1.1/slowscan-0.1.1-macos-universal.dmg) | 283 KB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`slowscan-macos-universal.zip`](https://github.com/stoatworks-labs/slowscan/releases/latest/download/slowscan-macos-universal.zip) | 237 KB |
 
 </details>
 
@@ -52,8 +52,8 @@ rather than the plugin, and it has no audio input, so have a read of what
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`slowscan-0.1.0-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/slowscan/releases/download/v0.1.0/slowscan-0.1.0-windows-x86_64-setup.exe) | 230 KB |
-| x64 · .zip archive | [`slowscan-windows-x86_64.zip`](https://github.com/stoatworks-labs/slowscan/releases/latest/download/slowscan-windows-x86_64.zip) | 123 KB |
+| x64 · .exe installer | [`slowscan-0.1.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/slowscan/releases/download/v0.1.1/slowscan-0.1.1-windows-x86_64-setup.exe) | 276 KB |
+| x64 · .zip archive | [`slowscan-windows-x86_64.zip`](https://github.com/stoatworks-labs/slowscan/releases/latest/download/slowscan-windows-x86_64.zip) | 150 KB |
 
 </details>
 
